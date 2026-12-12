@@ -29,7 +29,7 @@ import torch
 from torch import nn
 
 from safety.evaluation import auroc, average_precision
-from safety.fall_seq import GRUNga, dac_trung  # noqa: F401  (dac_trung dùng lại ở nga_su_kien.py)
+from safety.fall_seq import SO_DAC_TRUNG, GRUNga, dac_trung  # noqa: F401  (dac_trung dùng lại ở nga_su_kien.py)
 
 GOC = Path("data/khung_xuong")
 NOI_MA_GIAY = 1.0          # mã mới xuất hiện trong 1 s sau khi mã cũ mất, gần chỗ cũ -> cùng người
@@ -125,12 +125,81 @@ def mau_train(videos, lat: bool, goc_nhin: int = 0, seed: int = 0) -> tuple[np.n
 
 # ---------- mô hình ----------
 
-def train(videos, epochs: int, seed: int, device: str, goc_nhin: int = 0) -> GRUNga:
+class TCNNga(nn.Module):
+    """Tích chập 1 chiều theo thời gian, 3 lớp giãn cách 1, 2, 4 (vùng nhìn 15 khung), gộp max theo thời gian."""
+
+    def __init__(self, an: int = 64):
+        super().__init__()
+        lop, vao = [], SO_DAC_TRUNG
+        for gian in (1, 2, 4):
+            lop += [nn.Conv1d(vao, an, 3, padding=gian, dilation=gian), nn.BatchNorm1d(an), nn.ReLU()]
+            vao = an
+        self.tcn = nn.Sequential(*lop)
+        self.ra = nn.Linear(an, 1)
+
+    def forward(self, x):                       # x (B, T, 56)
+        return self.ra(self.tcn(x.transpose(1, 2)).amax(-1)).squeeze(-1)
+
+
+# Cạnh khung xương COCO (chỉ số từ 0), như danh sách skeleton của bộ COCO
+CANH_COCO = [(15, 13), (13, 11), (16, 14), (14, 12), (11, 12), (5, 11), (6, 12), (5, 6), (5, 7), (6, 8),
+             (7, 9), (8, 10), (1, 2), (0, 1), (0, 2), (1, 3), (2, 4), (3, 5), (4, 6)]
+
+
+def ke_chuan_hoa() -> torch.Tensor:
+    """Ma trận kề 17x17 có tự nối, chuẩn hoá D^-1/2 (A+I) D^-1/2 (một phân hoạch, như GCN)."""
+    A = torch.eye(17)
+    for i, j in CANH_COCO:
+        A[i, j] = A[j, i] = 1.0
+    d = A.sum(1).rsqrt()
+    return d[:, None] * A * d[None, :]
+
+
+class KhoiSTGCN(nn.Module):
+    def __init__(self, vao: int, ra: int, k_t: int = 5):
+        super().__init__()
+        self.gcn = nn.Conv2d(vao, ra, 1)
+        self.tcn = nn.Sequential(nn.BatchNorm2d(ra), nn.ReLU(), nn.Conv2d(ra, ra, (k_t, 1), padding=(k_t // 2, 0)),
+                                 nn.BatchNorm2d(ra))
+        self.tat = nn.Identity() if vao == ra else nn.Sequential(nn.Conv2d(vao, ra, 1), nn.BatchNorm2d(ra))
+
+    def forward(self, x, A):                    # x (B, C, T, V)
+        y = torch.einsum("bctv,vw->bctw", self.gcn(x), A)
+        return torch.relu(self.tcn(y) + self.tat(x))
+
+
+class STGCNNga(nn.Module):
+    """ST-GCN nhẹ: mỗi khớp mang x, y, độ tin cậy và 5 giá trị khung người; 3 khối 32-64-64 kênh,
+    nhân thời gian 5 khung (0,5 s ở 10 khung/giây), gộp trung bình theo thời gian và khớp."""
+
+    def __init__(self):
+        super().__init__()
+        self.register_buffer("A", ke_chuan_hoa())
+        self.bn = nn.BatchNorm1d(8 * 17)
+        self.khoi = nn.ModuleList([KhoiSTGCN(8, 32), KhoiSTGCN(32, 64), KhoiSTGCN(64, 64)])
+        self.ra = nn.Linear(64, 1)
+
+    def forward(self, x):                       # x (B, T, 56) -> (B, 8, T, 17)
+        B, T_, _ = x.shape
+        xy = x[..., :34].reshape(B, T_, 17, 2)
+        conf = x[..., 34:51].unsqueeze(-1)
+        hop = x[..., 51:56].unsqueeze(2).expand(B, T_, 17, 5)
+        z = torch.cat([xy, conf, hop], -1)                                   # (B, T, 17, 8)
+        z = self.bn(z.permute(0, 2, 3, 1).reshape(B, 17 * 8, T_)).reshape(B, 17, 8, T_).permute(0, 2, 3, 1)
+        for k in self.khoi:
+            z = k(z, self.A)
+        return self.ra(z.mean((2, 3))).squeeze(-1)
+
+
+MO_HINH = {"gru": GRUNga, "tcn": TCNNga, "stgcn": STGCNNga}
+
+
+def train(videos, epochs: int, seed: int, device: str, goc_nhin: int = 0, kieu: str = "gru") -> nn.Module:
     torch.manual_seed(seed)
     np.random.seed(seed)
     x, y = mau_train(videos, lat=True, goc_nhin=goc_nhin, seed=seed)
     duong = max(float(y.sum()), 1.0)
-    model = GRUNga().to(device)
+    model = MO_HINH[kieu]().to(device)
     opt = torch.optim.Adam(model.parameters(), lr=1e-3)
     loss_fn = nn.BCEWithLogitsLoss(pos_weight=torch.tensor((len(y) - duong) / duong, device=device))
     xt, yt = torch.tensor(x, device=device), torch.tensor(y, device=device)
@@ -142,7 +211,8 @@ def train(videos, epochs: int, seed: int, device: str, goc_nhin: int = 0) -> GRU
             opt.step()
     model.eval()
     if seed == 0:
-        print(f"  train: {len(y)} cửa sổ (đã lật trái/phải), {int(y.sum())} dương")
+        so_tham_so = sum(t.numel() for t in model.parameters())
+        print(f"  train {kieu} ({so_tham_so} tham số): {len(y)} cửa sổ (đã lật trái/phải), {int(y.sum())} dương")
     return model
 
 
@@ -231,7 +301,7 @@ def khoang_tin_cay(cac_kq: list[list], i: int, lan: int = 1000, seed: int = 0,
     return tuple(np.percentile(a, [2.5, 97.5])), tuple(np.percentile(p, [2.5, 97.5]))
 
 
-def bao_cao(ten: str, cac_lan: list[list]) -> None:
+def bao_cao(ten: str, cac_lan: list[list], kieu: str = "gru") -> None:
     """cac_lan: kết quả chấm của từng seed (A giống nhau mọi seed vì là luật, không train)."""
     kq0 = cac_lan[0]
     y = [r[0] for r in kq0]
@@ -241,7 +311,7 @@ def bao_cao(ten: str, cac_lan: list[list]) -> None:
         yy = [r[0] for r in lan[0]]
         if not yy or sum(yy) in (0, len(yy)):
             continue
-        for ban, i in (("A luật nghiêng", 1), ("B chuỗi GRU", 2)):
+        for ban, i in (("A luật nghiêng", 1), (f"B chuỗi {kieu.upper()}", 2)):
             dung = lan[:1] if i == 1 else lan
             so = np.array([chi_so(k, i) for k in dung])
             (a_lo, a_hi), (p_lo, p_hi) = khoang_tin_cay(dung, i)
@@ -262,6 +332,7 @@ def main() -> int:
     ap.add_argument("--seeds", type=int, default=5, help="train lại với bấy nhiêu seed, báo trung bình ± độ lệch")
     ap.add_argument("--goc-nhin", type=int, default=0, dest="goc_nhin",
                     help="số bản giả lập camera đặt cao thêm cho mỗi người khi train (0 = tắt)")
+    ap.add_argument("--mo-hinh", choices=list(MO_HINH), default="gru", dest="mo_hinh")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = ap.parse_args()
 
@@ -272,10 +343,10 @@ def main() -> int:
         for seed in range(args.seeds):
             gop = []
             for n in nguoi:
-                model = train([v for v in videos if not v[0].startswith(n + "_")], args.epochs, seed, args.device, args.goc_nhin)
+                model = train([v for v in videos if not v[0].startswith(n + "_")], args.epochs, seed, args.device, args.goc_nhin, args.mo_hinh)
                 gop += cham([v for v in videos if v[0].startswith(n + "_")], model, args.device)
             cac_lan.append(gop)
-        bao_cao(f"{args.loso}, chia theo người/cảnh ({len(nguoi)} lượt, gộp kết quả)", cac_lan)
+        bao_cao(f"{args.loso}, chia theo người/cảnh ({len(nguoi)} lượt, gộp kết quả)", cac_lan, args.mo_hinh)
     if args.train:
         if {"nhom", "cctv"} & set(args.train):
             raise SystemExit("Video nhóm và video CCTV là tập TEST, không được dùng để train")
@@ -285,11 +356,11 @@ def main() -> int:
         ket_qua = {bo: [] for bo in tests}
         du_lieu = {bo: doc_bo(bo) for bo in tests}
         for seed in range(args.seeds):
-            model = train(videos, args.epochs, seed, args.device, args.goc_nhin)
+            model = train(videos, args.epochs, seed, args.device, args.goc_nhin, args.mo_hinh)
             for bo in tests:
                 ket_qua[bo].append(cham(du_lieu[bo], model, args.device))
         for bo in tests:
-            bao_cao(f"Test {bo} (train {'+'.join(args.train)})", ket_qua[bo])
+            bao_cao(f"Test {bo} (train {'+'.join(args.train)})", ket_qua[bo], args.mo_hinh)
     return 0
 
 

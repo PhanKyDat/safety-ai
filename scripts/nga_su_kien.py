@@ -216,6 +216,8 @@ def main() -> int:
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--seeds", type=int, default=5)
     ap.add_argument("--giu-cuoi", type=float, default=4.0, dest="giu_cuoi")
+    ap.add_argument("--mo-hinh", choices=["gru", "tcn", "stgcn"], default="gru", dest="mo_hinh",
+                    help="kiến trúc bản B/C; --luu chỉ nhận gru (bản module chạy)")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = ap.parse_args()
     if {"nhom", "cctv"} & set(args.train):
@@ -225,6 +227,8 @@ def main() -> int:
     if args.luu:
         # Seed cố định từ trước, không chọn seed theo kết quả test
         tr, kd = chia_kiem_dinh(goc, 0)
+        if args.mo_hinh != "gru":
+            raise SystemExit("--luu chỉ hỗ trợ gru: safety/fall_seq.py chạy GRU")
         model = train(tr, args.epochs, 0, args.device)
         n, D = chon_nguong([(ten, giu_cuoi(d, args.giu_cuoi)) for ten, d in kd], model, args.device, True)
         luu(args.luu, model.cpu(), n, D, fps=10.0)
@@ -238,7 +242,7 @@ def main() -> int:
     for seed in range(args.seeds):
         tr, kd = chia_kiem_dinh(goc, seed)
         kd = [(ten, giu_cuoi(d, args.giu_cuoi)) for ten, d in kd]
-        model = train(tr, args.epochs, seed, args.device)
+        model = train(tr, args.epochs, seed, args.device, kieu=args.mo_hinh)
         for ban, heur in (("B", False), ("C", True)):
             n, D = chon_nguong(kd, model, args.device, heur)
             print(f"  seed {seed} bản {ban}: ngưỡng {n:.2f}, D {D:.0f} s (chọn trên {len(kd)} video kiểm định)")
@@ -248,7 +252,7 @@ def main() -> int:
     for bo, v in tests.items():
         gio = sum(float(d["ts"][-1]) for _, d in v) / 3600
         so_nga = sum(moc_nga(d) is not None for _, d in v)
-        print(f"\nTest {bo} (train {'+'.join(args.train)}): {len(v)} video, {so_nga} cú ngã, "
+        print(f"\nTest {bo} (train {'+'.join(args.train)}, {args.mo_hinh}): {len(v)} video, {so_nga} cú ngã, "
               f"{gio * 60:.0f} phút (đã giữ khung cuối {args.giu_cuoi:g} s), {args.seeds} seed")
         in_dong("A luật đang chạy", a_cua[bo], gio)
         for ban in ("B", "C"):
