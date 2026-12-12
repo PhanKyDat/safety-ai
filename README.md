@@ -139,6 +139,14 @@ của mô hình tư thế) mà không thấy mũ/áo, thay vì chờ mô hình n
 nhưng chưa ra lớp "không" lần nào); cách vắng mặt bắt 8/8 thiếu mũ và 7/7 thiếu áo, 1 báo nhầm (áo vàng dưới
 đèn đỏ ban đêm không được nhận ra). Mũ thường bị nhận nhầm là mũ bảo hộ thì vẫn sót.
 
+Luật ngã mặc định là luật góc thân / khung bè. Thêm `--nga chuoi --fps 10` để dùng **mô hình chuỗi khung
+xương** ([safety/fall_seq.py](safety/fall_seq.py), phần E1 của [docs/ke-hoach-paper.md](docs/ke-hoach-paper.md)):
+mạng GRU nhìn 2 giây tư thế gần nhất của mỗi người, báo khi xác suất ngã cao liên tục và người đã nằm yên.
+Tệp mô hình `models/nga_gru.pt` không có trong repo, tạo bằng
+`scripts\nga_su_kien.py --train gmdcsa urfall le2i cauca --luu models\nga_gru.pt` (cần khung xương đã trích bằng
+`scripts\trich_khung_xuong.py`). Đo 11/12 trên CAUCAFall (camera hồng ngoại góc cao, 49 cú ngã): F1 sự kiện
+0,88 so với 0,65 của luật cũ; trên 6 cú ngã của video nhóm hai bên ngang nhau (0,79 và 0,80).
+
 Thêm `--db` để ghi sự cố vào bảng `incidents` ([schemas/incidents.sql](schemas/incidents.sql)),
 cùng tệp với cảnh báo vùng nguy hiểm mà cầu nối MQTT ghi (`INCIDENT_DB` trong `.env`, mặc định
 `data/incidents.db`), để trang thống kê đọc một chỗ là đủ. Dòng được ghi sau khi Frigate trả

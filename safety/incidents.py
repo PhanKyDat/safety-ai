@@ -103,6 +103,7 @@ class IncidentProcessor:
         ppe: PPEConfig | None = None,
         fire: FireConfig | None = None,
         fall: FallConfig | None = None,
+        fall_model: str | Path | None = None,
     ):
         self.camera = camera
         self.publisher = publisher
@@ -110,7 +111,13 @@ class IncidentProcessor:
         self.ppe = PPERule(camera, ppe or PPEConfig())
         self.fire = FireRule(camera, fire or FireConfig())
         # Cần mô hình tư thế (có điểm khớp); mô hình thường thì luật ngã không bao giờ báo.
-        self.fall = FallRule(camera, fall or FallConfig())
+        # fall_model: tệp mô hình chuỗi (safety/fall_seq.py) thay cho luật góc/khung bè.
+        if fall_model is None:
+            self.fall = FallRule(camera, fall or FallConfig())
+        else:
+            from safety.fall_seq import FallSeqRule
+
+            self.fall = FallSeqRule.tu_tep(camera, fall_model, fall)
 
     def handle(self, image: np.ndarray, result: FrameResult) -> list[Incident]:
         incidents = self.ppe.update(result) + self.fire.update(result) + self.fall.update(result)

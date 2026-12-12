@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import time
+from pathlib import Path
 
 from safety.contracts import FrameResult
 from safety.db import DEFAULT_DB
@@ -85,10 +86,30 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--telegram-toi-da", type=int, default=0, metavar="N", dest="telegram_max",
                    help="Chỉ gửi Telegram N sự cố đầu tiên (0 = không giới hạn). Dùng khi chạy thử hoặc "
                         "chạy dài trên video phát lặp, để không làm ngập nhóm; Frigate và DB vẫn nhận đủ")
+    p.add_argument("--nga", choices=["luat", "chuoi"], default="luat",
+                   help="luat = luật góc thân/khung bè (mặc định); chuoi = mô hình chuỗi khung xương "
+                        "(safety/fall_seq.py, cần --fps đúng số khung/giây lúc train, thường là 10)")
+    p.add_argument("--mo-hinh-nga", default="models/nga_gru.pt", dest="fall_model",
+                   help="Tệp mô hình cho --nga chuoi (tạo bằng scripts/nga_su_kien.py --luu)")
     p.add_argument("--db", nargs="?", const="", default=None, metavar="PATH",
                    help=f"Ghi sự cố vào bảng incidents. Bỏ trống PATH = INCIDENT_DB trong .env, "
                         f"không có thì {DEFAULT_DB} (cùng tệp cầu nối MQTT ghi)")
     return p
+
+
+def check_fall_model(args) -> str:
+    """Mô hình chuỗi nhìn đúng T khung gần nhất, nên phải chạy cùng số khung/giây lúc train."""
+    from safety.fall_seq import tai
+
+    if not Path(args.fall_model).is_file():
+        raise SystemExit(f"Không thấy {args.fall_model}: chạy scripts/nga_su_kien.py --train gmdcsa urfall le2i cauca "
+                         f"--luu {args.fall_model} trước")
+    _, nguong, D, fps = tai(args.fall_model)
+    if abs(args.fps - fps) > 0.5:
+        raise SystemExit(f"--nga chuoi: mô hình train ở {fps:g} khung/giây, đang chạy --fps {args.fps:g}. "
+                         f"Thêm --fps {fps:g}")
+    log.info("Luật ngã: mô hình chuỗi %s (ngưỡng %.2f, %g s)", args.fall_model, nguong, D)
+    return args.fall_model
 
 
 def db_path(arg: str | None) -> str | None:
@@ -201,7 +222,9 @@ def main(argv: list[str] | None = None) -> int:
                             telegram_when=at_most(args.telegram_max) if args.telegram_max > 0 else None,
                             db_path=db_path(args.db))
     ppe = PPEConfig(infer_missing=not args.khong_vang_mat)
-    processors = {cam: IncidentProcessor(cam, publisher=outputs, snapshot_dir=args.snapshots, ppe=ppe)
+    fall_model = check_fall_model(args) if args.nga == "chuoi" else None
+    processors = {cam: IncidentProcessor(cam, publisher=outputs, snapshot_dir=args.snapshots, ppe=ppe,
+                                         fall_model=fall_model)
                   for cam in cams}
     overlays = {}
     if args.show:

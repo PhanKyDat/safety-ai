@@ -29,12 +29,10 @@ import torch
 from torch import nn
 
 from safety.evaluation import auroc, average_precision
+from safety.fall_seq import GRUNga, dac_trung  # noqa: F401  (dac_trung dùng lại ở nga_su_kien.py)
 
 GOC = Path("data/khung_xuong")
-T = 20                     # 2 giây ở 10 khung/giây
 NOI_MA_GIAY = 1.0          # mã mới xuất hiện trong 1 s sau khi mã cũ mất, gần chỗ cũ -> cùng người
-TRAI_PHAI = [0, 2, 1, 4, 3, 6, 5, 8, 7, 10, 9, 12, 11, 14, 13, 16, 15]   # đổi trái/phải COCO khi lật ảnh
-SO_DAC_TRUNG = 17 * 3 + 5
 
 
 # ---------- đọc và nối mã ----------
@@ -91,31 +89,6 @@ def chuoi_nguoi(d: dict) -> dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]]
     return out
 
 
-def dac_trung(co, kp, bx, t: int, lat: bool = False) -> np.ndarray:
-    """Cửa sổ T khung kết thúc ở t (người phải có mặt ở t). Gốc toạ độ: giữa hông (hoặc tâm khung)
-    ở khung t; thang đo: khung người cao nhất trong cửa sổ, để mô hình thấy được việc tụt chiều cao."""
-    lo = max(0, t - T + 1)
-    idx = np.arange(lo, t + 1)
-    co_w, kp_w, bx_w = co[idx], kp[idx].copy(), bx[idx].copy()
-    if lat:
-        kp_w = kp_w[:, TRAI_PHAI]
-        kp_w[..., 0] *= -1
-        bx_w[:, [0, 2]] = -bx_w[:, [2, 0]]
-    k_t, b_t = kp_w[-1], bx_w[-1]
-    hong = k_t[[11, 12]]
-    goc = hong[:, :2].mean(0) if hong[:, 2].min() >= 0.3 else np.array([(b_t[0] + b_t[2]) / 2, (b_t[1] + b_t[3]) / 2])
-    thang = max(float((bx_w[co_w, 3] - bx_w[co_w, 1]).max()), 1.0)
-    x = np.zeros((T, SO_DAC_TRUNG), np.float32)
-    dong = T - len(idx)
-    for j in np.where(co_w)[0]:
-        k, b = kp_w[j], bx_w[j]
-        x[dong + j, :34] = ((k[:, :2] - goc) / thang).ravel()
-        x[dong + j, 34:51] = k[:, 2]
-        x[dong + j, 51:56] = ((b[2] - b[0]) / thang, (b[3] - b[1]) / thang,
-                              ((b[0] + b[2]) / 2 - goc[0]) / thang, ((b[1] + b[3]) / 2 - goc[1]) / thang, 1.0)
-    return x
-
-
 def muc_tieu(nhan: int) -> int | None:
     return {2: 1, 0: 0, 3: 0}.get(int(nhan))
 
@@ -151,17 +124,6 @@ def mau_train(videos, lat: bool, goc_nhin: int = 0, seed: int = 0) -> tuple[np.n
 
 
 # ---------- mô hình ----------
-
-class GRUNga(nn.Module):
-    def __init__(self, an: int = 64):
-        super().__init__()
-        self.gru = nn.GRU(SO_DAC_TRUNG, an, batch_first=True)
-        self.ra = nn.Linear(an, 1)
-
-    def forward(self, x):
-        _, h = self.gru(x)
-        return self.ra(h[-1]).squeeze(-1)
-
 
 def train(videos, epochs: int, seed: int, device: str, goc_nhin: int = 0) -> GRUNga:
     torch.manual_seed(seed)

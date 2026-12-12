@@ -5,6 +5,8 @@ nên ở đây chấm theo sự kiện: P/R/F1, số báo nhầm mỗi giờ, đ
 
     .venv\Scripts\python.exe scripts\nga_su_kien.py --train gmdcsa urfall le2i cauca --test nhom
     .venv\Scripts\python.exe scripts\nga_su_kien.py --train gmdcsa urfall le2i --test cauca
+    # train bản C (seed 0, cùng cách chia kiểm định) và lưu cho module: python -m safety.cli --nga chuoi
+    .venv\Scripts\python.exe scripts\nga_su_kien.py --train gmdcsa urfall le2i cauca --luu models\nga_gru.pt
 
 A  FallRule của safety/rules.py với FallConfig mặc định, phát lại trên khung xương đã trích (không chạy
    lại YOLO). Lưu ý: ngưỡng của A đã được chỉnh tay trên chính video nhóm (17/11), nên trên tập nhom
@@ -39,6 +41,7 @@ import numpy as np
 import torch
 
 from nga_chuoi import chuoi_nguoi, dac_trung, doc_bo, train
+from safety.fall_seq import luu
 from safety.contracts import BBox, Detection, DetectClass, FrameResult, Keypoint
 from safety.rules import FallConfig, FallRule
 
@@ -76,18 +79,22 @@ def moc_nga(d: dict) -> float | None:
 
 # ---------- A: luật đang chạy ----------
 
-def bao_A(d: dict) -> list[float]:
-    rule = FallRule("tai_phat", FallConfig())
+def cac_khung(d: dict):
+    """Khung xương đã trích -> FrameResult từng khung, như SafetyPipeline trả cho luật lúc chạy thật."""
     w, h = (int(x) for x in d["size"])
-    out = []
     for k, ts in enumerate(d["ts"]):
         dets = tuple(
             Detection(DetectClass.PERSON, BBox(*map(float, d["box"][i])), float(d["conf"][i]),
                       None if d["track"][i] < 0 else int(d["track"][i]),
                       tuple(Keypoint(*map(float, p)) for p in d["kp"][i]))
             for i in np.where(d["det_i"] == k)[0])
-        out += [inc.ts for inc in rule.update(FrameResult("tai_phat", float(ts), w, h, dets))]
-    return out
+        yield FrameResult("tai_phat", float(ts), w, h, dets)
+
+
+def bao_A(d: dict, rule=None) -> list[float]:
+    """Báo của một luật chạy từng khung (mặc định FallRule đang chạy; truyền FallSeqRule để kiểm bản trực tuyến)."""
+    rule = rule or FallRule("tai_phat", FallConfig())
+    return [inc.ts for f in cac_khung(d) for inc in rule.update(f)]
 
 
 # ---------- B, C: mô hình chuỗi ----------
@@ -203,7 +210,9 @@ def chia_kiem_dinh(videos, seed: int, ti_le: float = 0.2):
 def main() -> int:
     ap = argparse.ArgumentParser(description="E1 mức sự kiện: luật A so với mô hình chuỗi B/C")
     ap.add_argument("--train", nargs="+", required=True)
-    ap.add_argument("--test", nargs="+", required=True)
+    ap.add_argument("--test", nargs="+", default=[])
+    ap.add_argument("--luu", type=Path, default=None,
+                    help="train bản C với seed 0, chọn ngưỡng trên tập kiểm định rồi lưu vào tệp này (không chấm test)")
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--seeds", type=int, default=5)
     ap.add_argument("--giu-cuoi", type=float, default=4.0, dest="giu_cuoi")
@@ -213,6 +222,16 @@ def main() -> int:
         raise SystemExit("Video nhóm là tập TEST, không được dùng để train")
 
     goc = [(bo, ten, d) for bo in args.train for ten, d in doc_bo(bo)]
+    if args.luu:
+        # Seed cố định từ trước, không chọn seed theo kết quả test
+        tr, kd = chia_kiem_dinh(goc, 0)
+        model = train(tr, args.epochs, 0, args.device)
+        n, D = chon_nguong([(ten, giu_cuoi(d, args.giu_cuoi)) for ten, d in kd], model, args.device, True)
+        luu(args.luu, model.cpu(), n, D, fps=10.0)
+        print(f"Đã lưu {args.luu}: ngưỡng {n:.2f}, D {D:.0f} s, train {'+'.join(args.train)}")
+        return 0
+    if not args.test:
+        raise SystemExit("Cần --test hoặc --luu")
     tests = {bo: [(ten, giu_cuoi(d, args.giu_cuoi)) for ten, d in doc_bo(bo)] for bo in args.test}
     a_cua = {bo: [dem(d, bao_A(d)) for _, d in v] for bo, v in tests.items()}
     kq = {bo: {"B": [], "C": []} for bo in tests}
