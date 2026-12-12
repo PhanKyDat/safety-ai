@@ -29,7 +29,14 @@ Bảng A → B → C chính là phần ablation của bài.
 - Dữ liệu train: UR Fall và bộ ngã công khai khác (Le2i, UP-Fall: **kiểm tra giấy phép, cách tải trước**).
 - Test: chia theo **người** (cùng một người không nằm cả train lẫn test); thử chéo bộ (train bộ này, test
   bộ kia); video góc cao của nhóm và video CCTV mới.
-- Hiện tại: UR Fall F1 40% (8/30), góc cao 1/3 video kiểm thử mới.
+- Kết quả 11–12/12 (GRU trên khung xương; train UR Fall, GMDCSA24, Le2i, CAUCAFall; 5 seed, bootstrap theo video):
+  - CAUCAFall (camera hồng ngoại góc cao, 49 cú ngã, không dùng để train): F1 sự kiện A 0,65 → B 0,90, C 0,88;
+    hiệu có ý nghĩa thống kê.
+  - Video nhóm (6 cú ngã): AUPRC từng khung A 0,31 → B 0,79 (có ý nghĩa); F1 sự kiện A 0,80, C 0,79 (chưa phân
+    thắng thua, và ngưỡng của A từng chỉnh tay trên chính các video này).
+  - Bản C chạy trực tuyến trong module (`--nga chuoi --fps 10`, `safety/fall_seq.py`), tốn ~1 ms/camera/khung.
+  - Còn thiếu: video CCTV có nhiều cú ngã, xem [quay-cctv.md](quay-cctv.md).
+  - Script: `scripts/trich_khung_xuong.py`, `scripts/nga_chuoi.py` (từng khung), `scripts/nga_su_kien.py` (sự kiện).
 
 ### E2 – Kiểm tra cháy/khói theo thời gian (Trường)
 
@@ -51,6 +58,8 @@ Bảng A → B → C chính là phần ablation của bài.
 - Camera CCTV **thầy cho mượn**. Khi nhận: hỏi hãng, mẫu, tài khoản quản trị, có RTSP/ONVIF không (hoặc qua đầu ghi); nối vào Frigate qua LAN và qua wifi. Module không đổi,
   chỉ đổi địa chỉ luồng trong `frigate/config.yml` (không commit file này: có mật khẩu camera).
 - Đo: khung/giây, độ trễ từ lúc xảy ra tới lúc có cảnh báo, số lần mất luồng và tự nối lại, ban đêm hồng ngoại.
+- Quay tập test ngã bằng chính camera này theo [quay-cctv.md](quay-cctv.md): 4 người, 24 cú ngã, 24 đoạn dễ nhầm,
+  30 phút sinh hoạt bình thường.
 
 ## Nguồn dữ liệu train cho E2, E3 (đã kiểm tra 10/12/2026)
 

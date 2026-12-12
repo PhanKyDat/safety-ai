@@ -218,8 +218,8 @@ def main() -> int:
     ap.add_argument("--giu-cuoi", type=float, default=4.0, dest="giu_cuoi")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = ap.parse_args()
-    if "nhom" in args.train:
-        raise SystemExit("Video nhóm là tập TEST, không được dùng để train")
+    if {"nhom", "cctv"} & set(args.train):
+        raise SystemExit("Video nhóm và video CCTV là tập TEST, không được dùng để train")
 
     goc = [(bo, ten, d) for bo in args.train for ten, d in doc_bo(bo)]
     if args.luu:

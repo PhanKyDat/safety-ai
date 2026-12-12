@@ -5,6 +5,7 @@ ghi mỗi video một tệp .npz để train mô hình ngã theo chuỗi mà kh�
 
     .venv\Scripts\python.exe scripts\trich_khung_xuong.py urfall data\public\urfall
     .venv\Scripts\python.exe scripts\trich_khung_xuong.py nhom data\videos_test
+    .venv\Scripts\python.exe scripts\trich_khung_xuong.py cctv data\videos_cctv
     .venv\Scripts\python.exe scripts\trich_khung_xuong.py gmdcsa data\public\gmdcsa24
     .venv\Scripts\python.exe scripts\trich_khung_xuong.py le2i data\public\le2i\FallDataset.zip
     .venv\Scripts\python.exe scripts\trich_khung_xuong.py cauca "%USERPROFILE%\Downloads\Dataset CAUCAFall.zip"
@@ -13,6 +14,8 @@ Nguồn:
   urfall  UR Fall (camera 0): lấy nửa phải ảnh (nửa trái là ảnh độ sâu), nhãn từng khung của tác giả.
   nhom    Video tự quay của nhóm, nhãn đoạn trong nhan.csv (cột nhan = fall). Đây là video TEST:
           không bao giờ dùng để train hay chọn ngưỡng.
+  cctv    Video quay bằng CCTV thầy cho mượn (E4, docs/quay-cctv.md): cùng định dạng nhan.csv với nhom, tên
+          tệp bắt đầu bằng mã người (n1_nga_01_ngay.mp4) để chia theo người. Hiện chỉ dùng để TEST.
   gmdcsa  GMDCSA24 (Alam và cộng sự 2024, MIT): 4 người, Subject N/{Fall,ADL}/NN.mp4, nhãn đoạn trong
           Fall.csv/ADL.csv dạng "Falling (SW)[3.4 to 6]; Sitting[0 to 3.4]". Tên tệp ra: sN_fall_NN, sN_adl_NN.
   le2i    Le2i (Charfi và cộng sự 2013, CC BY-NC-SA): đọc thẳng FallDataset.zip, không giải nén. Chỉ 4 cảnh có
@@ -238,7 +241,7 @@ def chay_zip(args, out: Path) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Trích chuỗi khung xương theo mã bám vết từ video có nhãn ngã")
-    ap.add_argument("nguon", choices=["urfall", "nhom", "gmdcsa", "le2i", "cauca"])
+    ap.add_argument("nguon", choices=["urfall", "nhom", "cctv", "gmdcsa", "le2i", "cauca"])
     ap.add_argument("folder", type=Path)
     ap.add_argument("--out", type=Path, default=None, help="mặc định data/khung_xuong/<nguon>")
     ap.add_argument("--fps", type=float, default=10.0)
@@ -253,7 +256,7 @@ def main() -> int:
     if args.nguon == "urfall":
         nhan = nhan_urfall(args.folder)
         videos = sorted(args.folder.glob("fall-*-cam0.mp4")) + sorted(args.folder.glob("adl-*-cam0.mp4"))
-    elif args.nguon == "nhom":
+    elif args.nguon in ("nhom", "cctv"):
         doan_nga = nhan_nhom(args.folder)
         videos = [args.folder / ten for ten in sorted(doan_nga)]
     else:

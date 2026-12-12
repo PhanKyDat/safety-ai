@@ -277,8 +277,8 @@ def main() -> int:
             cac_lan.append(gop)
         bao_cao(f"{args.loso}, chia theo người/cảnh ({len(nguoi)} lượt, gộp kết quả)", cac_lan)
     if args.train:
-        if "nhom" in args.train:
-            raise SystemExit("Video nhóm là tập TEST, không được dùng để train")
+        if {"nhom", "cctv"} & set(args.train):
+            raise SystemExit("Video nhóm và video CCTV là tập TEST, không được dùng để train")
         videos = [v for bo in args.train for v in doc_bo(bo)]
         print(f"Train trên {', '.join(args.train)}:")
         tests = [bo for bo in args.test if bo not in args.train]
