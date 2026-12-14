@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import torch
@@ -177,6 +178,15 @@ class FallSeqRule:
             ))
         self._don(ts)
         return out
+
+    def streak_of(self, track_id: int) -> SimpleNamespace | None:
+        """Chuỗi xác suất cao của một mã bám vết, cùng dạng FallRule.streak_of để --show vẽ được."""
+        ng = self._nguoi.get(self._ma.get(track_id, -1))
+        if ng is None:
+            return None
+        da_bao = ng.nghi_den - self.config.cooldown
+        return SimpleNamespace(since=ng.dau, last_hit=ng.cuoi_cao if ng.dau is not None else None,
+                               last_alert=da_bao if ng.nghi_den > -1e8 else None)
 
     def _nam_yen(self, ng: _Nguoi) -> bool:
         n = len(ng.ts)                            # số khung có mặt trong YEN_GIAY gần nhất, nằm cuối cửa sổ

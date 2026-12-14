@@ -94,7 +94,8 @@ class Overlay:
                 parts.append("ngã: ĐÃ BÁO")
                 color = RED
             elif result.ts - fs.last_hit <= processor.fall.config.gap_tolerance:
-                parts.append(f"nằm {_num(fs.last_hit - fs.since)}/{_num(processor.fall.config.duration, 0)} s")
+                can = getattr(processor.fall, "D", processor.fall.config.duration)   # luật chuỗi chờ D giây
+                parts.append(f"nằm {_num(fs.last_hit - fs.since)}/{_num(can, 0)} s")
                 if color is GREEN:
                     color = ORANGE
         return color, " · ".join(parts) if parts else "đủ đồ bảo hộ"

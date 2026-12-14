@@ -58,3 +58,11 @@ def test_incident_processor_dung_tep_mo_hinh(tmp_path):
     luu(path, GRUNga(), 0.7, 2.0, 10.0)
     proc = IncidentProcessor("xuong_han", snapshot_dir=None, fall_model=path)
     assert isinstance(proc.fall, FallSeqRule) and proc.fall.D == 2.0
+
+
+def test_streak_of_cho_show_ve_duoc():
+    rule = luat()
+    assert rule.streak_of(1) is None
+    run(rule, frames([LYING] * 25, fps=10.0))
+    s = rule.streak_of(1)
+    assert s.since == T0 and s.last_alert is not None and abs(s.last_alert - (T0 + 2.0)) < 1e-6
